@@ -658,16 +658,25 @@ function fire(t,e){
         applyDot(en,t.def,t.tier);
         if(t.def.slow){en.slowT=Math.max(en.slowT,t.def.slow.dur*S.upgrades.crowd);en.slowMult=Math.min(en.slowMult,t.def.slow.mult);}
         const ang2=Math.atan2(en.y-oy,en.x-ox);
-        for(let i=0;i<3;i++){
-          const a2=ang2+rnd(-.28,.28),sp2=rnd(2.5,5);
-          S.parts.push({x:ox+Math.cos(ang2)*.35,y:oy+Math.sin(ang2)*.35,z:rnd(6,13),
-            vx:Math.cos(a2)*sp2,vy:Math.sin(a2)*sp2,vz:rnd(-4,12),
-            t:0,dur:rnd(.18,.4),
-            color:i===0?(t.def.spray?'#fff3c4':t.def.color):t.def.color,r:rnd(1.8,3.6)*Z});
+        const cols=t.def.poison?['#dcedc8','#9ccc65','#7cb342','#aed581']
+                               :['#fff9c4','#ffcc80','#ff8a50','#ff5722'];
+        for(let i=0;i<5;i++){
+          const a2=ang2+rnd(-.3,.3),sp2=rnd(1.8,4);
+          S.parts.push({x:ox+Math.cos(ang2)*.4,y:oy+Math.sin(ang2)*.4,z:rnd(5,11),
+            vx:Math.cos(a2)*sp2,vy:Math.sin(a2)*sp2,vz:rnd(2,14),
+            t:0,dur:rnd(.22,.5),color:cols[i%cols.length],r:rnd(2,4.2)*Z});
+        }
+        for(let i=0;i<2;i++){
+          const a2=ang2+rnd(-.35,.35);
+          S.parts.push({x:ox+Math.cos(ang2)*.4,y:oy+Math.sin(ang2)*.4,z:rnd(7,12),
+            vx:Math.cos(a2)*rnd(.8,1.8),vy:Math.sin(a2)*rnd(.8,1.8),vz:rnd(10,22),
+            t:0,dur:rnd(.45,.8),
+            color:t.def.poison?'rgba(139,195,74,.6)':'rgba(255,120,50,.6)',
+            r:rnd(3,5.5)*Z,smoke:true});
         }
       }
     }
-    t.flash=.14;t.cool=1/st.rate;
+    t.flash=.2;t.cool=1/st.rate;
     sfx(t.def.poison?240:150,.09,t.def.poison?'sine':'sawtooth',.04);
     return;
   }
@@ -1440,6 +1449,49 @@ function drawTower(t,ghost){
       ctx.moveTo(1*k,-16*k);ctx.lineTo(6*k,-19*k);ctx.lineTo(1*k,-13.5*k);ctx.closePath();ctx.fill();}
     if(tier>=5){ctx.strokeStyle=`rgba(255,209,102,${.6+.3*Math.sin(S.time*4)})`;ctx.lineWidth=1.8*k;
       ctx.beginPath();ctx.arc(0,-20*k,5*k,Math.PI*.15,Math.PI*.85,true);ctx.stroke();}
+  }
+  // ── spray cone jet (flame / toxic gas) while firing ──
+  if(t.def.spray&&t.flash>0&&!ghost){
+    const alreadyRot=ROT.includes(t.type);
+    const L=(42+tier*5)*k*(1+.08*Math.sin(S.time*27+t.x*5+t.y*3));
+    ctx.save();
+    if(!alreadyRot)ctx.rotate(t.ang||0);
+    // nozzle glow
+    const ng=ctx.createRadialGradient(7*k,0,0,7*k,0,12*k);
+    ng.addColorStop(0,t.def.poison?'rgba(220,255,200,.9)':'rgba(255,250,220,.95)');
+    ng.addColorStop(1,'transparent');
+    ctx.fillStyle=ng;ctx.beginPath();ctx.arc(7*k,0,12*k,0,TAU);ctx.fill();
+    // cone
+    const g=ctx.createRadialGradient(6*k,0,2*k,6*k,0,L);
+    if(t.def.poison){
+      g.addColorStop(0,'rgba(225,255,205,.8)');
+      g.addColorStop(.35,'rgba(139,195,74,.55)');
+      g.addColorStop(.7,'rgba(85,139,47,.28)');
+      g.addColorStop(1,'transparent');
+    }else{
+      g.addColorStop(0,'rgba(255,252,225,.95)');
+      g.addColorStop(.28,'rgba(255,204,128,.85)');
+      g.addColorStop(.6,'rgba(255,112,67,.5)');
+      g.addColorStop(.85,'rgba(230,74,25,.22)');
+      g.addColorStop(1,'transparent');
+    }
+    ctx.fillStyle=g;
+    ctx.beginPath();
+    ctx.moveTo(5*k,0);
+    ctx.lineTo(6*k+Math.cos(-.46)*L,Math.sin(-.46)*L);
+    ctx.quadraticCurveTo(6*k+Math.cos(0)*L*1.08,Math.sin(0)*L*1.08,6*k+Math.cos(.46)*L,Math.sin(.46)*L);
+    ctx.closePath();
+    ctx.fill();
+    // hot core for flame
+    if(!t.def.poison){
+      ctx.fillStyle='rgba(255,245,180,.5)';
+      ctx.beginPath();
+      ctx.moveTo(5*k,0);
+      ctx.lineTo(6*k+Math.cos(-.16)*L*.62,Math.sin(-.16)*L*.62);
+      ctx.lineTo(6*k+Math.cos(.16)*L*.62,Math.sin(.16)*L*.62);
+      ctx.closePath();ctx.fill();
+    }
+    ctx.restore();
   }
   // tier>=4 orbiting sparks
   if(tier>=4&&!ghost){
