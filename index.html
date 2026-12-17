@@ -188,46 +188,137 @@ function diamondPath(x,y,hw,hh){
   ctx.beginPath();ctx.moveTo(x,y-hh);ctx.lineTo(x+hw,y);ctx.lineTo(x,y+hh);ctx.lineTo(x-hw,y);ctx.closePath();
 }
 
-/* ---------------- maps & path ---------------- */
-const MAPS=[
-  {name:'Verdant Rise',wpts:[[-2,2],[4,2],[4,8],[9,8],[9,3],[13,3],[13,11],[7,11],[7,14],[17,14]]},
-  {name:'Switchback Ridge',wpts:[[-2,2],[6,2],[6,10],[2,10],[2,13],[10,13],[10,6],[13,6],[13,10],[17,10]]},
-  {name:'Descending Stair',wpts:[[-2,3],[3,3],[3,6],[6,6],[6,2],[10,2],[10,7],[13,7],[13,12],[8,12],[8,17]]},
-  {name:'The Hook',wpts:[[8,-2],[8,5],[3,5],[3,10],[12,10],[12,5],[17,5]]},
-  {name:'Serpent Bend',wpts:[[-2,8],[5,8],[5,4],[10,4],[10,12],[15,12],[15,8],[17,8]]},
-];
-let pathTiles=new Set(),CP=[],segs=[],totalLen=0;
-let ENTRY={x:0,y:2},EXIT={x:15,y:14};
+/* ---------------- procedural isles & routes ---------------- */
+let ROUTES=[]; // {pts, segs, total, entry, tiles}
+let pathTiles=new Set();
+let EXIT={x:15,y:14};
 let PROPS=[],TORCHES=[];
 const isPath=(x,y)=>pathTiles.has(x+','+y);
-function buildMap(idx){
-  const map=MAPS[idx%MAPS.length];
-  pathTiles=new Set();
-  const wp=map.wpts;
+function mulberry32(a){
+  return function(){
+    a|=0;a=a+0x6D2B79F5|0;
+    let t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;
+    return((t^t>>>14)>>>0)/4294967296;
+  };
+}
+const MAP_ADJ=['Verdant','Ember','Frost','Storm','Toxic','Shadow','Crimson','Azure','Blighted','Iron','Molten','Whispering'];
+const MAP_NOUN=['Rise','Coil','Switchback','Stair','Hook','Bend','Serpent','Spiral','Maw','Reach','Warren','Descent'];
+function genSerpentine(rng){
+  const horiz=rng()<.5;
+  const bands=4+Math.floor(rng()*2); // 4-5 lanes -> long path
+  const N=16;
+  const lanes=[];
+  for(let i=0;i<bands;i++){
+    const base=1.5+(N-3)*i/Math.max(1,bands-1);
+    lanes.push(clamp(Math.round(base+(rng()-.5)*1.8),1,N-2));
+  }
+  lanes.sort((a,b)=>a-b);
+  for(let i=1;i<lanes.length;i++)if(lanes[i]<=lanes[i-1])lanes[i]=lanes[i-1]+1;
+  for(let i=lanes.length-1;i>=0;i--){
+    if(lanes[i]>N-2)lanes[i]=N-2;
+    if(i>0&&lanes[i]<=lanes[i-1])lanes[i-1]=lanes[i]-1;
+  }
+  const progEnd=N-2-Math.floor(rng()*2);
+  const progStart=1+Math.floor(rng()*2);
+  const pts=[[-2,lanes[0]]];
+  let dir=1,lastDir=1;
+  for(let i=0;i<bands;i++){
+    const v=lanes[i];
+    const fromU=pts[pts.length-1][0];
+    const toU=dir>0?progEnd:progStart;
+    lastDir=dir;
+    const steps=2+Math.floor(rng()*2);
+    for(let s=1;s<=steps;s++){
+      const u0=Math.round(fromU+(toU-fromU)*(s-1)/steps);
+      const u1=Math.round(fromU+(toU-fromU)*s/steps);
+      if(s<steps&&rng()<.5){
+        // wobble detour for length & variety
+        const v2=clamp(v+(rng()<.5?1:-1),0,N-1);
+        pts.push([u0,v],[u0,v2],[u1,v2],[u1,v]);
+      }else{
+        pts.push([u1,v]);
+      }
+    }
+    if(i<bands-1)pts.push([pts[pts.length-1][0],lanes[i+1]]);
+    dir=-dir;
+  }
+  pts.push([lastDir>0?N+2:-2,lanes[lanes.length-1]]);
+  const out=[];
+  for(const [u,v] of pts){
+    const x=horiz?u:v, y=horiz?v:u;
+    const last=out[out.length-1];
+    if(!last||last[0]!==x||last[1]!==y)out.push([x,y]);
+  }
+  return out;
+}
+function rasterTiles(wp){
+  const tiles=[];
   for(let i=0;i<wp.length-1;i++){
-    let [x,y]=wp[i];const [x2,y2]=wp[i+1];
+    let [x,y]=wp[i];
+    const [x2,y2]=wp[i+1];
     const dx=Math.sign(x2-x),dy=Math.sign(y2-y);
-    pathTiles.add(x+','+y);
-    while(x!==x2||y!==y2){x+=dx;y+=dy;pathTiles.add(x+','+y);}
+    if(i===0)tiles.push([x,y]);
+    while(x!==x2||y!==y2){x+=dx;y+=dy;tiles.push([x,y]);}
   }
-  CP=wp.map(([x,y])=>[x+.5,y+.5]);
-  segs=[];totalLen=0;
-  for(let i=0;i<CP.length-1;i++){
-    const [x1,y1]=CP[i],[x2,y2]=CP[i+1];
+  return tiles;
+}
+function inGrid(x,y){return x>=0&&y>=0&&x<GW&&y<GH;}
+function makeRoute(wp){
+  const pts=wp.map(([x,y])=>[x+.5,y+.5]);
+  const segs=[];let total=0;
+  for(let i=0;i<pts.length-1;i++){
+    const [x1,y1]=pts[i],[x2,y2]=pts[i+1];
     const len=Math.hypot(x2-x1,y2-y1);
-    segs.push({x1,y1,x2,y2,len,start:totalLen});totalLen+=len;
+    segs.push({x1,y1,x2,y2,len,start:total});total+=len;
   }
-  // entry & exit = first/last on-map path tile (set iterates in insertion order)
-  ENTRY=null;EXIT=null;
-  for(const key of pathTiles){
-    const [x,y]=key.split(',').map(Number);
-    if(x>=0&&y>=0&&x<GW&&y<GH){if(!ENTRY)ENTRY={x,y};EXIT={x,y};}
+  const tiles=rasterTiles(wp);
+  let entry=null;
+  for(const [x,y] of tiles)if(inGrid(x,y)){entry={x,y};break;}
+  return {pts,segs,total,entry,tiles};
+}
+function buildMap(level){
+  const rng=mulberry32(level*7919+101);
+  const main=makeRoute(genSerpentine(rng));
+  ROUTES=[main];
+  pathTiles=new Set();
+  for(const [x,y] of main.tiles)pathTiles.add(x+','+y);
+  // tributary entry points: more portals on higher levels
+  const tribCount=Math.min(3,Math.max(0,Math.floor(level/2)));
+  for(let t=0;t<tribCount;t++){
+    let trib=null;
+    for(let attempt=0;attempt<6;attempt++){
+      const ji=Math.floor(main.tiles.length*(.25+rng()*.6));
+      const [jx,jy]=main.tiles[ji];
+      const side=Math.floor(rng()*4);
+      let ex,ey;
+      if(side===0){ex=-2;ey=1+Math.floor(rng()*14);}
+      else if(side===1){ex=GW+1;ey=1+Math.floor(rng()*14);}
+      else if(side===2){ex=1+Math.floor(rng()*14);ey=-2;}
+      else{ex=1+Math.floor(rng()*14);ey=GH+1;}
+      let twp;
+      if(rng()<.5){
+        const mx=clamp(Math.round((ex+jx)/2+(rng()-.5)*3),0,GW-1);
+        twp=[[ex,ey],[mx,ey],[mx,jy],[jx,jy]];
+      }else{
+        const my=clamp(Math.round((ey+jy)/2+(rng()-.5)*3),0,GH-1);
+        twp=[[ex,ey],[ex,my],[jx,my],[jx,jy]];
+      }
+      twp=twp.filter((p,i,arr)=>i===0||p[0]!==arr[i-1][0]||p[1]!==arr[i-1][1]);
+      const cand=makeRoute(twp);
+      if(!trib||cand.total>trib.total)trib=cand; // keep the longest attempt
+      if(trib.total>=11)break;
+    }
+    ROUTES.push(trib);
+    for(const [x,y] of trib.tiles)pathTiles.add(x+','+y);
   }
-  // scenery (varies per map via seeded offset)
+  EXIT=null;
+  for(const [x,y] of main.tiles)if(inGrid(x,y))EXIT={x,y};
+  // scenery
   PROPS=[];TORCHES=[];
   for(let y=0;y<GH;y++)for(let x=0;x<GW;x++){
     if(isPath(x,y))continue;
-    const h=hash2(x+idx*31,y+idx*57),r=(h%997)/997,s=.75+((h>>10)%40)/100;
+    const h=hash2(x+level*31,y+level*57),r=(h%997)/997,s=.75+((h>>10)%40)/100;
     if(r<.085)PROPS.push({x,y,kind:'tree',s});
     else if(r<.145)PROPS.push({x,y,kind:'rock',s});
     else if(r<.175)PROPS.push({x,y,kind:'crystal',s,h});
@@ -247,15 +338,16 @@ function buildMap(idx){
     }
     for(let i=1;i<cand.length;i+=4)TORCHES.push(cand[i]);
   }
-  S.mapName=map.name;
+  S.mapName=MAP_ADJ[Math.floor(rng()*MAP_ADJ.length)]+' '+MAP_NOUN[Math.floor(rng()*MAP_NOUN.length)];
 }
-function posAt(d){
-  if(d<=0)return {x:segs[0].x1,y:segs[0].y1};
-  for(const s of segs){
+function posAt(d,route){
+  const r=route||ROUTES[0];
+  if(d<=0)return {x:r.pts[0][0],y:r.pts[0][1]};
+  for(const s of r.segs){
     if(d<=s.start+s.len){const t=(d-s.start)/s.len;
       return {x:lerp(s.x1,s.x2,t),y:lerp(s.y1,s.y2,t)};}
   }
-  const s=segs[segs.length-1];return {x:s.x2,y:s.y2};
+  const s=r.segs[r.segs.length-1];return {x:s.x2,y:s.y2};
 }
 const FLIES=Array.from({length:16},(_,i)=>{
   const h=hash2(i,777);
@@ -381,7 +473,7 @@ function resolveMerge(ta,tb){
   return{def:chimeraDef(A,B,ta,tb),kind:'chimera'};
 }
 function tierStats(def,tier){
-  const m=Math.pow(1.5,tier-1);
+  const m=Math.pow(1.45,tier-1);
   const u=(typeof S!=='undefined'&&S&&S.upgrades)||null;
   return {
     dmg:def.dmg*m*(u?u.dmg:1),
@@ -389,19 +481,19 @@ function tierStats(def,tier){
     rate:def.rate*(1+.09*(tier-1))*(u?u.rate:1),
   };
 }
-const upCost=t=>Math.round(Math.max(t.def.cost,60)*.8*t.tier*S.upgrades.disc);
+const upCost=t=>Math.round(Math.max(t.def.cost,60)*.95*t.tier*S.upgrades.disc);
 const buildCost=k=>Math.round(TOWERS[k].cost*S.upgrades.disc);
 const mergeCost=cd=>Math.round(cd.cost*S.upgrades.mdisc);
 const MAXTIER=5;
 
 /* ---------------- enemies ---------------- */
 const ETYPES={
-  normal:{hp:30, spd:1.7,bounty:6, r:.27,color:'#ef5350',leak:1},
-  fast:  {hp:20, spd:2.9,bounty:7, r:.21,color:'#ffee58',leak:1},
-  tank:  {hp:130,spd:.95,bounty:15,r:.36,color:'#a1887f',leak:2},
-  boss:  {hp:950,spd:.68,bounty:95,r:.5, color:'#e040fb',leak:5,boss:true},
+  normal:{hp:30, spd:1.85,bounty:6, r:.27,color:'#ef5350',leak:1},
+  fast:  {hp:20, spd:3.1, bounty:7, r:.21,color:'#ffee58',leak:1},
+  tank:  {hp:130,spd:1.05,bounty:15,r:.36,color:'#a1887f',leak:2},
+  boss:  {hp:950,spd:.75, bounty:95,r:.5, color:'#e040fb',leak:5,boss:true},
 };
-const hpMul=(lv,w)=>(1+.55*(lv-1))*(1+.22*(w-1));
+const hpMul=(lv,w)=>(1+.7*(lv-1))*(1+.26*(w-1));
 
 /* ---------------- difficulty themes ---------------- */
 const THEMES=[
@@ -415,18 +507,18 @@ const themeOf=lv=>THEMES[(lv-1)%THEMES.length];
 function levelMods(lv){
   const idx=(lv-1)%THEMES.length,cycle=Math.floor((lv-1)/THEMES.length),k=1+cycle*.6;
   const m={spd:1,armor:0,regen:0,count:1,hp:1,bounty:1,r:1};
-  if(idx===0)m.spd=Math.min(2.2,1+.09*k);
-  if(idx===1)m.armor=Math.min(.45,.1+.05*cycle);
-  if(idx===2)m.regen=(2+3*cycle)*(1+.15*(lv-1));
-  if(idx===3){m.count=1.5;m.hp=.72;}
-  if(idx===4){m.hp=1.55;m.spd=.88;m.bounty=1.7;m.r=1.18;}
+  if(idx===0)m.spd=Math.min(2.4,1+.11*k);
+  if(idx===1)m.armor=Math.min(.5,.12+.05*cycle);
+  if(idx===2)m.regen=(3+4*cycle)*(1+.18*(lv-1));
+  if(idx===3){m.count=1.7;m.hp=.68;}
+  if(idx===4){m.hp=1.7;m.spd=.85;m.bounty=1.8;m.r=1.2;}
   return m;
 }
 function setupLevel(){
-  buildMap(S.level-1);
+  buildMap(S.level);
   S.mods=levelMods(S.level);
   S.theme=themeOf(S.level);
-  S.waves=4+S.level;
+  S.waves=5+S.level;
 }
 
 /* ---------------- roguelite level upgrades ---------------- */
@@ -464,7 +556,7 @@ function pickUpgrades(n){
 
 /* ---------------- state ---------------- */
 const S={
-  coins:260, level:1, lives:20, wave:0, waves:5,
+  coins:230, level:1, lives:20, wave:0, waves:6,
   phase:'build',
   speed:1, buildT:0, levelTime:0,
   spawnQ:[], spawnT:0,
@@ -485,7 +577,7 @@ function addTower(x,y,typeKey,tier=1,invested=null){
 const towerAt=(x,y)=>S.towers.find(t=>t.x===x&&t.y===y);
 /* ---------------- waves ---------------- */
 function buildWave(lv,w){
-  const q=[],n=Math.round((5+w*2+lv*2)*((S.mods&&S.mods.count)||1)),mul=hpMul(lv,w);
+  const q=[],n=Math.round((7+w*3+lv*2)*((S.mods&&S.mods.count)||1)),mul=hpMul(lv,w);
   for(let i=0;i<n;i++){
     let type='normal';
     if(w>=2&&i%3===1)type='fast';
@@ -496,7 +588,7 @@ function buildWave(lv,w){
   return q;
 }
 function startWave(){
-  S.wave++;S.waves=4+S.level;
+  S.wave++;S.waves=5+S.level;
   S.spawnQ=buildWave(S.level,S.wave);S.spawnT=.4;S.phase='wave';
   banner(`🌊 Wave ${S.wave} / ${S.waves}`);
   sfx(320,.15,'triangle',.2);setTimeout(()=>sfx(420,.2,'triangle',.2),130);
@@ -542,7 +634,7 @@ function failLevel(){
   sfx(220,.4,'sawtooth',.2);setTimeout(()=>sfx(160,.5,'sawtooth',.2),200);
 }
 function resetLevel(){
-  S.lives=20+S.upgrades.lives;S.wave=0;S.waves=4+S.level;S.phase='build';S.buildT=0;S.levelTime=0;
+  S.lives=20+S.upgrades.lives;S.wave=0;S.waves=5+S.level;S.phase='build';S.buildT=0;S.levelTime=0;
   S.enemies.length=0;S.shots.length=0;S.pools.length=0;S.spawnQ.length=0;S.beams.length=0;S.decals.length=0;
   S.selected=null;S.placing=null;S.merging=null;
   // 🧹 clean slate: the isle reclaims every tower at FULL value
@@ -558,7 +650,7 @@ function showLevelIntro(){
   const picks=pickUpgrades(3);
   showOverlay(`
     <h1>🏰 Level ${S.level} — ${S.mapName}</h1>
-    <p>${th.emo} <b>${th.name}</b>: ${th.desc}<br>${4+S.level} waves will march this isle's path — portal and gate have moved.</p>
+    <p>${th.emo} <b>${th.name}</b>: ${th.desc}<br>${5+S.level} waves will march this isle's paths${ROUTES.length>1?` — <b>${ROUTES.length} portals</b> split the horde`:' — a lone portal'} before the gate.</p>
     <p style="font-size:12.5px;color:#9fe8ff">🧹 Clean slate — every tower was reclaimed at full value. Rebuild your defense with your coins!</p>
     <h3 style="margin:16px 0 4px;color:#ffd166;letter-spacing:2px;font-size:13px">⬆️ CHOOSE A MAJOR UPGRADE</h3>
     <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:10px">
@@ -584,10 +676,11 @@ function showLevelIntro(){
 /* ---------------- combat ---------------- */
 function spawnEnemy(q){
   const b=ETYPES[q.type],m=S.mods||levelMods(S.level);
+  const route=ROUTES[Math.floor(Math.random()*ROUTES.length)]||ROUTES[0];
   S.enemies.push({
-    id:++eid,type:q.type,def:b,
+    id:++eid,type:q.type,def:b,route,
     hp:b.hp*q.mul*m.hp,maxhp:b.hp*q.mul*m.hp,
-    spd:b.spd*m.spd,dist:0,x:CP[0][0],y:CP[0][1],px:CP[0][0],py:CP[0][1],ux:1,uy:0,
+    spd:b.spd*m.spd,dist:0,x:route.pts[0][0],y:route.pts[0][1],px:route.pts[0][0],py:route.pts[0][1],ux:1,uy:0,
     dotT:0,dotDps:0,dotKind:'',slowT:0,slowMult:1,freeze:0,hitT:0,
     armor:m.armor,regen:b.boss?m.regen*3:m.regen,
     rScale:m.r,frenzy:m.spd>1.02,
@@ -899,8 +992,8 @@ function update(dt){
     S.spawnT-=dt;
     if(S.spawnT<=0){
       const q=S.spawnQ.shift();spawnEnemy(q);
-      const base=Math.max(.45,.85-S.level*.025);
-      S.spawnT=q.type==='boss'?2:q.type==='tank'?base+.45:q.type==='fast'?base*.65:base;
+      const base=Math.max(.4,.78-S.level*.03);
+      S.spawnT=q.type==='boss'?1.8:q.type==='tank'?base+.4:q.type==='fast'?base*.6:base;
     }
   }
 
@@ -918,11 +1011,11 @@ function update(dt){
       en.dist+=sp*dt;
     }
     if(en.regen>0&&en.hp>0&&en.hp<en.maxhp)en.hp=Math.min(en.maxhp,en.hp+en.regen*dt);
-    const p=posAt(en.dist);
+    const p=posAt(en.dist,en.route);
     const ddx=p.x-en.px,ddy=p.y-en.py,L=Math.hypot(ddx,ddy);
     if(L>1e-6){en.ux=ddx/L;en.uy=ddy/L;}
     en.px=en.x;en.py=en.y;en.x=p.x;en.y=p.y;
-    if(en.dist>=totalLen-.2){en.hp=-999;leakEnemy(en);if(S.phase!=='wave')return;}
+    if(en.dist>=en.route.total-.2){en.hp=-999;leakEnemy(en);if(S.phase!=='wave')return;}
   }
   for(const en of S.enemies)if(en.hp<=0&&en.hp>-900)killEnemy(en);
   S.enemies=S.enemies.filter(e=>e.hp>0);
@@ -1082,29 +1175,35 @@ function drawTile(x,y){
   }
 }
 function drawPathFlow(){
-  for(let i=0;i<16;i++){
-    const d=((S.time*1.4+i*totalLen/16)%totalLen);
-    const p=posAt(d),s=iso(p.x,p.y);
-    const al=.22+.2*Math.sin(S.time*3+i);
-    ctx.fillStyle=`rgba(130,205,255,${al})`;
-    ctx.beginPath();ctx.arc(s.x,s.y,2.4*Z,0,TAU);ctx.fill();
+  for(const r of ROUTES){
+    const n=Math.max(5,Math.round(r.total/6));
+    for(let i=0;i<n;i++){
+      const d=((S.time*1.4+i*r.total/n)%r.total);
+      const p=posAt(d,r),s=iso(p.x,p.y);
+      const al=.22+.2*Math.sin(S.time*3+i);
+      ctx.fillStyle=`rgba(130,205,255,${al})`;
+      ctx.beginPath();ctx.arc(s.x,s.y,2.4*Z,0,TAU);ctx.fill();
+    }
   }
 }
 function drawPortal(){
-  const c=iso(ENTRY.x+.5,ENTRY.y+.5);
-  const pul=.5+.5*Math.sin(S.time*2.2);
-  const g=ctx.createRadialGradient(c.x,c.y,2,c.x,c.y,36*Z);
-  g.addColorStop(0,`rgba(179,136,255,${.4+.15*pul})`);g.addColorStop(1,'transparent');
-  ctx.fillStyle=g;ctx.beginPath();ctx.arc(c.x,c.y,36*Z,0,TAU);ctx.fill();
-  ctx.fillStyle='#160b28';
-  ctx.beginPath();ctx.ellipse(c.x,c.y,21*Z,10*Z,0,0,TAU);ctx.fill();
-  for(let i=0;i<3;i++){
-    ctx.strokeStyle=i%2?'rgba(179,136,255,.85)':'rgba(79,195,247,.85)';
-    ctx.lineWidth=1.8*Z;
-    ctx.beginPath();
-    ctx.ellipse(c.x,c.y,(7+i*5.5)*Z,(3.5+i*2.6)*Z,0,
-      S.time*(1.4+i*.5)+i*2,S.time*(1.4+i*.5)+i*2+2.1);
-    ctx.stroke();
+  for(const r of ROUTES){
+    if(!r.entry)continue;
+    const c=iso(r.entry.x+.5,r.entry.y+.5);
+    const pul=.5+.5*Math.sin(S.time*2.2);
+    const g=ctx.createRadialGradient(c.x,c.y,2,c.x,c.y,36*Z);
+    g.addColorStop(0,`rgba(179,136,255,${.4+.15*pul})`);g.addColorStop(1,'transparent');
+    ctx.fillStyle=g;ctx.beginPath();ctx.arc(c.x,c.y,36*Z,0,TAU);ctx.fill();
+    ctx.fillStyle='#160b28';
+    ctx.beginPath();ctx.ellipse(c.x,c.y,21*Z,10*Z,0,0,TAU);ctx.fill();
+    for(let i=0;i<3;i++){
+      ctx.strokeStyle=i%2?'rgba(179,136,255,.85)':'rgba(79,195,247,.85)';
+      ctx.lineWidth=1.8*Z;
+      ctx.beginPath();
+      ctx.ellipse(c.x,c.y,(7+i*5.5)*Z,(3.5+i*2.6)*Z,0,
+        S.time*(1.4+i*.5)+i*2,S.time*(1.4+i*.5)+i*2+2.1);
+      ctx.stroke();
+    }
   }
 }
 function drawExitGate(){
@@ -2183,7 +2282,7 @@ function tryMerge(a,b){
     <p style="font-size:26px">⬇️</p>
     <h1 style="color:${cd.color}">${cd.emo} ${cd.name}</h1>
     <p><b>Tier ${resTier}</b> — ${cd.desc}</p>
-    ${cd.dmg>0?`<p>Damage <b>${(cd.dmg*Math.pow(1.5,resTier-1)).toFixed(0)}</b> · Rate <b>${(cd.rate*(1+.09*(resTier-1))).toFixed(2)}/s</b> · Range <b>${(cd.range*(1+.07*(resTier-1))).toFixed(1)}</b></p>`:''}
+    ${cd.dmg>0?`<p>Damage <b>${(cd.dmg*Math.pow(1.45,resTier-1)).toFixed(0)}</b> · Rate <b>${(cd.rate*(1+.09*(resTier-1))).toFixed(2)}/s</b> · Range <b>${(cd.range*(1+.07*(resTier-1))).toFixed(1)}</b></p>`:''}
     <p style="font-size:13px">${effList(cd)}</p>
     <div class="big">−${mcost} 🪙</div>
     <button class="obtn gold" id="mYes">✨ Merge</button>
@@ -2258,7 +2357,7 @@ function syncShop(){
 }
 function syncUI(){
   $('#lvlVal').textContent=S.level;
-  $('#waveVal').textContent=`${S.wave}/${4+S.level}`;
+  $('#waveVal').textContent=`${S.wave}/${5+S.level}`;
   $('#livesVal').textContent=S.lives;
   $('#coinsVal').textContent=S.coins;
   const ts=$('#themeStat');
@@ -2371,7 +2470,7 @@ function showHelp(){
     <h1>🏰 Bastion Isles</h1>
     <p style="text-align:left">
     <b>Goal:</b> defend your isle. Enemies follow the glowing path — build towers on any grass tile to stop them. Clear all waves to advance to the next, tougher level.<br><br>
-    <b>🗺️ Every level is a different isle</b> — new path layout, new portal &amp; gate, new scenery — plus a rotating <b>difficulty theme</b> (💨 Frenzied · 🛡️ Armored · 💚 Regenerating · 🐜 Swarm · 👹 Brutes) that keeps escalating every 5 levels.<br><br>
+    <b>🗺️ Every level is a randomly generated isle</b> — a fresh, longer winding path, random scenery, and <b>more spawn portals on higher levels</b> (the horde splits and converges!) — plus a rotating <b>difficulty theme</b> (💨 Frenzied · 🛡️ Armored · 💚 Regenerating · 🐜 Swarm · 👹 Brutes) that keeps escalating every 5 levels. Bigger hordes every wave.<br><br>
     <b>🗼 8 tower types:</b> Arrow, <b>Flame Thrower</b> (close-combat fire spray), Ice, Bomb, <b>Poison</b> (close-range gas cloud), <b>Tesla</b> (instant chain arcs), <b>Sniper</b> (hitscan rifle) and the <b>War Banner</b> (buffs nearby towers +25% damage). Elemental <i>arrows</i> only exist after merging with an Arrow tower!<br><br>
     <b>⬆️ Level draft:</b> every time a new level starts, pick 1 of <b>3 major upgrades</b> — permanent, stacking, and saved with your run. Check the ⭐ chip for your current loadout.<br><br>
     <b>🪙 Coins:</b> earned from kills, wave clears, and <b>most importantly from failed levels</b> — the longer you hold out, the more you earn to rebuild stronger.<br><br>
@@ -2440,7 +2539,7 @@ function load(){
   try{
     const d=JSON.parse(localStorage.getItem('bastionIsles'));
     if(!d)return false;
-    S.coins=d.coins;S.level=d.level;S.waves=4+S.level;
+    S.coins=d.coins;S.level=d.level;S.waves=5+S.level;
     if(d.upgrades)Object.assign(S.upgrades,d.upgrades);
     if(Array.isArray(d.upList))S.upList=d.upList;
     for(const t of d.towers){
@@ -2471,7 +2570,7 @@ function frame(now){
   // HUD refresh
   $('#coinsVal').textContent=S.coins;
   $('#livesVal').textContent=S.lives;
-  $('#waveVal').textContent=`${S.wave}/${4+S.level}`;
+  $('#waveVal').textContent=`${S.wave}/${5+S.level}`;
   if(S.coins>lastCoins){
     const el=$('#coins');el.classList.remove('bump');void el.offsetWidth;el.classList.add('bump');
   }
