@@ -123,6 +123,7 @@
   <h3>Build Towers</h3>
   <div class="hint">KEYS 1–8 · CLICK TO PLACE</div>
   <div id="cards"></div>
+  <button id="sellAllBtn" class="tbtn sl" style="margin-top:6px">🗑️ Sell All</button>
 </div>
 
 <button id="waveBtn">⚔️ Start Wave 1</button>
@@ -531,22 +532,21 @@ function failLevel(){
     <h1 class="fail">💀 The Bastion Has Fallen</h1>
     <p>You held out for <b>${fmtT(S.levelTime)}</b> and cleared <b>${S.wave-1}</b> wave${S.wave-1===1?'':'s'} on Level ${S.level}.</p>
     <div class="big">+${earned} 🪙</div>
-    <p>Spend your earnings on upgrades and merges, then try again. Your towers survive the defeat.</p>
+    <p>Spend your earnings on upgrades and merges, then try again. 🧹 Clean slate: the isle reclaims all your towers at <b>full value</b> — rebuild stronger.</p>
     <button class="obtn gold" id="retryBtn">🛠️ Rebuild &amp; Retry</button>`);
-  $('#retryBtn').onclick=()=>{hideOverlay();resetLevel();syncUI();};
+  $('#retryBtn').onclick=()=>{hideOverlay();resetLevel();save();syncUI();};
   sfx(220,.4,'sawtooth',.2);setTimeout(()=>sfx(160,.5,'sawtooth',.2),200);
 }
 function resetLevel(){
   S.lives=20+S.upgrades.lives;S.wave=0;S.waves=4+S.level;S.phase='build';S.buildT=0;S.levelTime=0;
   S.enemies.length=0;S.shots.length=0;S.pools.length=0;S.spawnQ.length=0;S.beams.length=0;S.decals.length=0;
   S.selected=null;S.placing=null;S.merging=null;
-  // towers stranded on a new path get auto-sold at full value
+  // 🧹 clean slate: the isle reclaims every tower at FULL value
   let refunded=0;
-  S.towers=S.towers.filter(t=>{
-    if(isPath(t.x,t.y)){S.coins+=t.invested;refunded+=t.invested;return false;}
-    return true;
-  });
-  if(refunded>0)toast(`The path shifted — ${refunded} 🪙 refunded for displaced towers`);
+  for(const t of S.towers)refunded+=t.invested;
+  S.towers.length=0;
+  S.coins+=refunded;
+  if(refunded>0)toast(`🧹 Clean slate — ${refunded} 🪙 refunded for all towers`);
   syncUI();
 }
 function showLevelIntro(){
@@ -555,6 +555,7 @@ function showLevelIntro(){
   showOverlay(`
     <h1>🏰 Level ${S.level} — ${S.mapName}</h1>
     <p>${th.emo} <b>${th.name}</b>: ${th.desc}<br>${4+S.level} waves will march this isle's path — portal and gate have moved.</p>
+    <p style="font-size:12.5px;color:#9fe8ff">🧹 Clean slate — every tower was reclaimed at full value. Rebuild your defense with your coins!</p>
     <h3 style="margin:16px 0 4px;color:#ffd166;letter-spacing:2px;font-size:13px">⬆️ CHOOSE A MAJOR UPGRADE</h3>
     <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:10px">
       ${picks.map((p,i)=>`
@@ -2243,6 +2244,13 @@ function syncShop(){
     const cst=c.querySelector('.cst');
     if(cst)cst.textContent='🪙 '+price;
   });
+  const sa=$('#sellAllBtn');
+  if(sa){
+    const n=S.towers.length;
+    const refund=S.towers.reduce((s,t)=>s+Math.round(t.invested*.7),0);
+    sa.textContent=n?`🗑️ Sell All (${n}) → 🪙 ${refund}`:'🗑️ Sell All';
+    sa.disabled=!n||S.phase==='failed'||S.phase==='won';
+  }
 }
 function syncUI(){
   $('#lvlVal').textContent=S.level;
@@ -2330,6 +2338,27 @@ $('#speedBtn').onclick=()=>{
   S.speed=S.speed===1?2:1;
   $('#speedBtn').textContent=S.speed===1?'▶ 1×':'⏩ 2×';
 };
+$('#sellAllBtn').onclick=()=>{
+  if(!S.towers.length){toast('No towers to sell','bad');return;}
+  if(S.phase==='failed'||S.phase==='won')return;
+  const refund=S.towers.reduce((s,t)=>s+Math.round(t.invested*.7),0);
+  showOverlay(`
+    <h1>🗑️ Sell All Towers?</h1>
+    <p>Sell all <b>${S.towers.length}</b> towers for <b style="color:var(--gold)">${refund} 🪙</b> (70% of invested value).</p>
+    <p style="font-size:12.5px;color:#8fa8d8">Merged towers refund their full upgrade + merge history at 70%.</p>
+    <button class="obtn gold" id="saYes">Sell Everything</button>
+    <button class="obtn" id="saNo">Cancel</button>`);
+  $('#saYes').onclick=()=>{
+    S.coins+=refund;
+    for(const t of S.towers)spark(t.x+.5,t.y+.5,'#ffd166',6);
+    S.towers.length=0;S.selected=null;S.merging=null;
+    banner('🗑️ Field cleared!');
+    addText(W/2,H*.4,`+${refund} 🪙`,'#ffd166',1.4,26,true);
+    sfx(350,.12,'sine',.15);setTimeout(()=>sfx(250,.15,'sine',.15),100);
+    hideOverlay();save();syncUI();
+  };
+  $('#saNo').onclick=hideOverlay;
+};
 $('#muteBtn').onclick=()=>{muted=!muted;$('#muteBtn').textContent=muted?'🔇':'🔊';};
 $('#helpBtn').onclick=showHelp;
 $('#combosBtn').onclick=showCombos;
@@ -2344,6 +2373,7 @@ function showHelp(){
     <b>🪙 Coins:</b> earned from kills, wave clears, and <b>most importantly from failed levels</b> — the longer you hold out, the more you earn to rebuild stronger.<br><br>
     <b>⬆️ Upgrades:</b> click a tower to upgrade it — <b>5 tiers</b>, each with a completely different look: new base materials, ornaments, rune rings and orbiting sparks as it grows.<br><br>
     <b>🧬 Merging:</b> combine two different towers — select one → "Merge with…" → click a partner. <b>Base fusions</b> make hybrids, <b>hybrids can merge again</b> into 🌟 Super Merges, any odd pair fuses into a 🌀 Chimera that stacks every effect, and a 🚩 War Banner ascends any tower. The 🧬 button lists every recipe.<br><br>
+    <b>🗑️ Sell All:</b> the shop button liquidates your whole field at 70% — and every level starts with a <b>clean slate</b>: the isle reclaims all towers at <b>full value</b>, so you rebuild fresh on each new map.<br><br>
     <b>Controls:</b> click to select/place · right-click or <b>Esc</b> cancels · <b>Space</b> sends the next wave early (bonus coins!) · keys <b>1–8</b> pick towers.</p>
     <button class="obtn gold" id="okBtn">Let's defend!</button>`);
   $('#okBtn').onclick=hideOverlay;
