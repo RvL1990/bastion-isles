@@ -89,6 +89,10 @@
   table.combos td{padding:6px;border-bottom:1px solid rgba(120,160,255,.1);text-align:left;}
   table.combos td:last-child{color:#9fe8ff;}
   /* ---------- Toast / hurt ---------- */
+  .upcard{width:152px;padding:14px 10px;border-radius:14px;cursor:pointer;display:flex;flex-direction:column;
+    gap:6px;align-items:center;background:rgba(255,255,255,.05);border:1px solid var(--line);
+    border-top:3px solid var(--uc,#4fc3f7);transition:.15s;text-align:center;}
+  .upcard:hover{transform:translateY(-4px);background:rgba(120,170,255,.14);box-shadow:0 8px 24px rgba(0,0,0,.4);}
   #toast{position:fixed;top:70px;left:50%;transform:translateX(-50%);z-index:40;padding:10px 22px;
     border-radius:12px;font-size:14px;font-weight:600;opacity:0;transition:opacity .25s;pointer-events:none;}
   #toast.show{opacity:1;}
@@ -107,6 +111,7 @@
   <div class="stat"><span class="ico">🌊</span>Wave <span id="waveVal">0/0</span></div>
   <div class="stat"><span class="ico">❤️</span><span id="livesVal">20</span></div>
   <div class="stat" id="themeStat" title="Difficulty theme">☠️ —</div>
+  <div class="stat" id="upStat" title="Level upgrades">⭐ 0</div>
   <div class="stat" id="coins"><span class="ico">🪙</span><span id="coinsVal">0</span></div>
   <button class="hbtn" id="speedBtn" title="Game speed">▶ 1×</button>
   <button class="hbtn" id="muteBtn" title="Sound">🔊</button>
@@ -259,17 +264,18 @@ const FLIES=Array.from({length:16},(_,i)=>{
 /* ---------------- tower definitions (8) ---------------- */
 const TOWERS={
   arrow:    {name:'Arrow Tower',emo:'🏹',cost:80, dmg:14,rate:1.5, range:3.0,color:'#66bb6a',desc:'Fast single-target shots.'},
-  flame:    {name:'Flame Thrower',emo:'🔥',cost:120,dmg:7, rate:3.2,range:2.2,color:'#ff7043',burn:{dps:11,dur:2.5},desc:'Rapid fire — ignites enemies.'},
+  flame:    {name:'Flame Thrower',emo:'🔥',cost:120,dmg:7, rate:3.0,range:2.0,color:'#ff7043',spray:true,burn:{dps:11,dur:2.5},desc:'Close-combat: spews fire that scorches everything nearby.'},
   ice:      {name:'Ice Tower',emo:'❄️',cost:110,dmg:10,rate:1.0, range:2.8,color:'#4fc3f7',slow:{mult:.55,dur:2},desc:'Chills enemies, slowing them.'},
   bomb:     {name:'Bomb Tower',emo:'💣',cost:150,dmg:34,rate:.6,  range:3.0,color:'#ab47bc',splash:1.0,desc:'Slow, but explosive splash damage.'},
-  poison:   {name:'Poison Tower',emo:'☠️',cost:100,dmg:6, rate:2.2,range:2.8,color:'#8bc34a',poison:{dps:16,dur:4},desc:'Venom ticks away at enemies.'},
-  lightning:{name:'Tesla Coil',emo:'⚡',cost:180,dmg:16,rate:1.1, range:2.7,color:'#ffd54f',chain:{count:2,range:2.4,fall:.7},desc:'Arcs lightning between enemies.'},
+  poison:   {name:'Poison Tower',emo:'☠️',cost:100,dmg:5, rate:2.4,range:2.0,color:'#8bc34a',spray:true,poison:{dps:16,dur:4},desc:'Close-combat: belches a corrosive gas cloud.'},
+  lightning:{name:'Tesla Coil',emo:'⚡',cost:180,dmg:16,rate:1.1, range:2.7,color:'#ffd54f',zap:true,chain:{count:2,range:2.4,fall:.7},desc:'Instant lightning arcs that chain between enemies.'},
   sniper:   {name:'Sniper Tower',emo:'🎯',cost:220,dmg:95,rate:.33,range:5.5,color:'#26a69a',hitscan:true,desc:'Extreme range, devastating hits.'},
   banner:   {name:'War Banner',emo:'🚩',cost:130,dmg:0, rate:0,   range:2.4,color:'#ffb300',aura:{buff:.25},desc:'Buffs nearby towers +25% damage.'},
 };
 const COMBOS={
   'arrow+flame':    {id:'flame_arrow',name:'Flame Arrow',emo:'🔥',cost:200,dmg:24, rate:1.6,range:3.2,color:'#ffa726',burn:{dps:15,dur:3},desc:'Burning arrows stack damage over time.'},
   'arrow+ice':      {id:'frost_arrow',name:'Frost Arrow',emo:'🧊',cost:200,dmg:38, rate:1.1,range:3.6,color:'#26c6da',slow:{mult:.4,dur:2.5},desc:'Piercing frost bolts slow heavily.'},
+  'arrow+poison':   {id:'venom_arrow',name:'Venom Arrow',emo:'☠️',cost:210,dmg:18,rate:1.7,range:3.2,color:'#9ccc65',poison:{dps:22,dur:4.5},desc:'Venom-tipped arrows that fester.'},
   'arrow+bomb':     {id:'blast_arrow',name:'Blast Arrow',emo:'💥',cost:220,dmg:20, rate:1.8,range:3.2,color:'#9ccc65',splash:.9,desc:'Explosive-tipped rapid arrows.'},
   'bomb+flame':     {id:'napalm',name:'Napalm Mortar',emo:'🌋',cost:240,dmg:30,rate:.7,range:3.0,color:'#ff5722',splash:1.1,pool:{dps:17,dur:3,r:1.1},desc:'Impact leaves burning ground pools.'},
   'flame+ice':      {id:'steam',name:'Steam Engine',emo:'♨️',cost:220,dmg:12,rate:1.3,range:2.6,color:'#b0bec5',slow:{mult:.6,dur:2},pool:{dps:9,dur:2.5,r:1.2,slow:.7},desc:'Scalding steam clouds slow & burn.'},
@@ -371,9 +377,16 @@ function resolveMerge(ta,tb){
 }
 function tierStats(def,tier){
   const m=Math.pow(1.5,tier-1);
-  return {dmg:def.dmg*m, range:def.range*(1+.07*(tier-1)), rate:def.rate*(1+.09*(tier-1))};
+  const u=(typeof S!=='undefined'&&S&&S.upgrades)||null;
+  return {
+    dmg:def.dmg*m*(u?u.dmg:1),
+    range:def.range*(1+.07*(tier-1))*(u?u.range:1),
+    rate:def.rate*(1+.09*(tier-1))*(u?u.rate:1),
+  };
 }
-const upCost=t=>Math.round(Math.max(t.def.cost,60)*.8*t.tier);
+const upCost=t=>Math.round(Math.max(t.def.cost,60)*.8*t.tier*S.upgrades.disc);
+const buildCost=k=>Math.round(TOWERS[k].cost*S.upgrades.disc);
+const mergeCost=cd=>Math.round(cd.cost*S.upgrades.mdisc);
 const MAXTIER=5;
 
 /* ---------------- enemies ---------------- */
@@ -411,6 +424,39 @@ function setupLevel(){
   S.waves=4+S.level;
 }
 
+/* ---------------- roguelite level upgrades ---------------- */
+const UPGRADE_POOL=[
+  {id:'dmg',  emo:'⚔️',name:'Battle Fury',desc:'All towers deal +12% damage.'},
+  {id:'rate', emo:'🏹',name:'Quickened',desc:'All towers fire 10% faster.'},
+  {id:'range',emo:'🔭',name:'Extended Optics',desc:'All towers gain +10% range.'},
+  {id:'coin', emo:'💰',name:'Greed',desc:'Earn +30% coins from everything.'},
+  {id:'lives',emo:'🧱',name:'Reinforced Walls',desc:'+5 lives at the start of every level.'},
+  {id:'disc', emo:'🛠️',name:'Bargain Hunter',desc:'Towers cost 15% less.'},
+  {id:'mdisc',emo:'🧪',name:'Alchemy Master',desc:'Merges cost 25% less.'},
+  {id:'dot',  emo:'🩸',name:'Caustic Mastery',desc:'Burn & poison deal +35% damage.'},
+  {id:'crowd',emo:'❄️',name:'Deep Chill',desc:'Slows, freezes & venoms last 30% longer.'},
+  {id:'kill', emo:'💀',name:'Bounty Hunter',desc:'+50% coins from kills.'},
+];
+function applyUpgrade(id){
+  const u=S.upgrades;
+  if(id==='dmg')u.dmg*=1.12;
+  else if(id==='rate')u.rate*=1.10;
+  else if(id==='range')u.range*=1.10;
+  else if(id==='coin')u.coin*=1.30;
+  else if(id==='lives')u.lives+=5;
+  else if(id==='disc')u.disc=Math.max(.5,u.disc*.85);
+  else if(id==='mdisc')u.mdisc=Math.max(.4,u.mdisc*.75);
+  else if(id==='dot')u.dot*=1.35;
+  else if(id==='crowd')u.crowd*=1.30;
+  else if(id==='kill')u.kill*=1.5;
+}
+function pickUpgrades(n){
+  const pool=[...UPGRADE_POOL];
+  const out=[];
+  while(out.length<n&&pool.length)out.push(pool.splice(Math.floor(Math.random()*pool.length),1)[0]);
+  return out;
+}
+
 /* ---------------- state ---------------- */
 const S={
   coins:260, level:1, lives:20, wave:0, waves:5,
@@ -421,6 +467,8 @@ const S={
   selected:null, placing:null, merging:null,
   shake:0, hurtT:0, banner:null, time:0,
   mapName:'Verdant Rise', mods:null, theme:null,
+  upgrades:{dmg:1,rate:1,range:1,coin:1,lives:0,disc:1,mdisc:1,dot:1,crowd:1,kill:1},
+  upList:[],
 };
 let eid=0;
 function addTower(x,y,typeKey,tier=1,invested=null){
@@ -450,7 +498,7 @@ function startWave(){
   syncUI();
 }
 function waveCleared(){
-  const reward=25+S.level*8+S.wave*2;
+  const reward=Math.round((25+S.level*8+S.wave*2)*S.upgrades.coin);
   S.coins+=reward;
   addText(W/2,H*.35,`Wave clear! +${reward} 🪙`,'#ffd166',1.6,22,true);
   sfx(660,.12,'sine',.2);setTimeout(()=>sfx(880,.18,'sine',.2),110);
@@ -477,7 +525,7 @@ function victory(){
 }
 function failLevel(){
   S.phase='failed';
-  const earned=Math.round((60+S.wave*40+S.levelTime*1.5)*(1+(S.level-1)*.3));
+  const earned=Math.round((60+S.wave*40+S.levelTime*1.5)*(1+(S.level-1)*.3)*S.upgrades.coin);
   S.coins+=earned;save();
   showOverlay(`
     <h1 class="fail">💀 The Bastion Has Fallen</h1>
@@ -489,7 +537,7 @@ function failLevel(){
   sfx(220,.4,'sawtooth',.2);setTimeout(()=>sfx(160,.5,'sawtooth',.2),200);
 }
 function resetLevel(){
-  S.lives=20;S.wave=0;S.waves=4+S.level;S.phase='build';S.buildT=0;S.levelTime=0;
+  S.lives=20+S.upgrades.lives;S.wave=0;S.waves=4+S.level;S.phase='build';S.buildT=0;S.levelTime=0;
   S.enemies.length=0;S.shots.length=0;S.pools.length=0;S.spawnQ.length=0;S.beams.length=0;S.decals.length=0;
   S.selected=null;S.placing=null;S.merging=null;
   // towers stranded on a new path get auto-sold at full value
@@ -503,15 +551,29 @@ function resetLevel(){
 }
 function showLevelIntro(){
   const th=S.theme;
+  const picks=pickUpgrades(3);
   showOverlay(`
     <h1>🏰 Level ${S.level} — ${S.mapName}</h1>
-    <p>A new isle rises from the mist. <b>${4+S.level} waves</b> will march its path — portal and gate have moved.</p>
-    <div class="big">${th.emo} ${th.name}</div>
-    <p>${th.desc}</p>
-    <p style="font-size:12.5px;color:#8fa8d8">Plus the usual escalation: more health per level, faster spawns, longer waves.<br>
-    Your coins and towers carry over — reposition them for the new layout.</p>
-    <button class="obtn gold" id="goBtn">⚔️ Defend!</button>`);
-  $('#goBtn').onclick=hideOverlay;
+    <p>${th.emo} <b>${th.name}</b>: ${th.desc}<br>${4+S.level} waves will march this isle's path — portal and gate have moved.</p>
+    <h3 style="margin:16px 0 4px;color:#ffd166;letter-spacing:2px;font-size:13px">⬆️ CHOOSE A MAJOR UPGRADE</h3>
+    <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:10px">
+      ${picks.map((p,i)=>`
+        <div class="upcard" data-i="${i}" style="--uc:${['#4fc3f7','#ffd166','#e040fb'][i]}">
+          <div style="font-size:32px">${p.emo}</div>
+          <b style="font-size:14px">${p.name}</b>
+          <span style="font-size:11.5px;color:#aab9dd;line-height:1.35">${p.desc}</span>
+        </div>`).join('')}
+    </div>
+    <p style="font-size:11.5px;color:#5f739f;margin-top:14px">Upgrades are permanent, stack with each other, and save with your progress.</p>`);
+  document.querySelectorAll('.upcard').forEach(el=>{
+    el.onclick=()=>{
+      const p=picks[+el.dataset.i];
+      applyUpgrade(p.id);S.upList.push(p.name);
+      toast(`${p.emo} ${p.name} acquired!`);
+      sfx(520,.1,'triangle',.2);setTimeout(()=>sfx(780,.15,'triangle',.2),100);
+      hideOverlay();save();syncUI();
+    };
+  });
 }
 
 /* ---------------- combat ---------------- */
@@ -563,8 +625,8 @@ function fire(t,e){
       if(Math.hypot(en.x-(ox+dx*tt),en.y-(oy+dy*tt))<=en.def.r+.25){
         dealDamage(en,st.dmg);en.hitT=.15;
         applyDot(en,t.def,t.tier);
-        if(t.def.slow){en.slowT=Math.max(en.slowT,t.def.slow.dur);en.slowMult=Math.min(en.slowMult,t.def.slow.mult);}
-        if(t.def.freeze)en.freeze=Math.max(en.freeze,t.def.freeze);
+        if(t.def.slow){en.slowT=Math.max(en.slowT,t.def.slow.dur*S.upgrades.crowd);en.slowMult=Math.min(en.slowMult,t.def.slow.mult);}
+        if(t.def.freeze)en.freeze=Math.max(en.freeze,t.def.freeze*S.upgrades.crowd);
         spark(en.x,en.y,'#e0f7fa',5);
       }
     }
@@ -580,10 +642,41 @@ function fire(t,e){
     dealDamage(e,st.dmg);e.hitT=.15;
     blood(e.x,e.y,7);
     applyDot(e,t.def,t.tier);
-    if(t.def.slow){e.slowT=Math.max(e.slowT,t.def.slow.dur*(1+.08*(t.tier-1)));e.slowMult=Math.min(e.slowMult,t.def.slow.mult);}
-    if(t.def.freeze)e.freeze=Math.max(e.freeze,t.def.freeze);
+    if(t.def.slow){e.slowT=Math.max(e.slowT,t.def.slow.dur*(1+.08*(t.tier-1))*S.upgrades.crowd);e.slowMult=Math.min(e.slowMult,t.def.slow.mult);}
+    if(t.def.freeze)e.freeze=Math.max(e.freeze,t.def.freeze*S.upgrades.crowd);
     t.flash=.16;t.recoil=1;t.cool=1/st.rate;
     sfx(1600,.06,'sawtooth',.08);sfx(300,.1,'square',.06);
+    return;
+  }
+  // close-range spray (flamethrower / gas cloud) — hits everything in range
+  if(t.def.spray){
+    for(const en of S.enemies){
+      if(en.hp<=0)continue;
+      const d=Math.hypot(en.x-ox,en.y-oy);
+      if(d<=st.range+en.def.r){
+        dealDamage(en,st.dmg);en.hitT=.1;
+        applyDot(en,t.def,t.tier);
+        if(t.def.slow){en.slowT=Math.max(en.slowT,t.def.slow.dur*S.upgrades.crowd);en.slowMult=Math.min(en.slowMult,t.def.slow.mult);}
+        const ang2=Math.atan2(en.y-oy,en.x-ox);
+        for(let i=0;i<3;i++){
+          const a2=ang2+rnd(-.28,.28),sp2=rnd(2.5,5);
+          S.parts.push({x:ox+Math.cos(ang2)*.35,y:oy+Math.sin(ang2)*.35,z:rnd(6,13),
+            vx:Math.cos(a2)*sp2,vy:Math.sin(a2)*sp2,vz:rnd(-4,12),
+            t:0,dur:rnd(.18,.4),
+            color:i===0?(t.def.spray?'#fff3c4':t.def.color):t.def.color,r:rnd(1.8,3.6)*Z});
+        }
+      }
+    }
+    t.flash=.14;t.cool=1/st.rate;
+    sfx(t.def.poison?240:150,.09,t.def.poison?'sine':'sawtooth',.04);
+    return;
+  }
+  // instant lightning arc (tesla coil)
+  if(t.def.zap){
+    addBeam(ox,oy,e.x,e.y,t.def.color,1,.16);
+    applyImpact({def:t.def,st,tier:t.tier,target:e,ox,oy,style:'bolt'},e.x,e.y);
+    t.flash=.12;t.cool=1/st.rate;
+    sfx(1200+rnd(300),.05,'sawtooth',.05);
     return;
   }
   S.shots.push({
@@ -596,28 +689,40 @@ function fire(t,e){
 }
 function projStyle(d){
   if(d.beam)return'beam';
-  if(d.chain)return'bolt';
+  if(d.zap||d.chain)return'bolt';
   if(d.poison)return'glob';
   if(d.burn)return'fireball';
   if(d.freeze||d.slow)return'shard';
   if(d.splash)return'shell';
   return'tracer';
 }
+function famOf(id){
+  if(id==='flame'||id==='flame_arrow'||id==='firelock'||id==='venom_nova'||id==='steam'||id==='eclipse_rifle')return'flame';
+  if(id==='ice'||id==='frost_arrow'||id==='ice_bomb'||id==='storm_spire'||id==='glacier_rifle'||id==='winners_edge')return'ice';
+  if(id==='bomb'||id==='napalm'||id==='thunder_mortar'||id==='spore_mortar'||id==='blast_arrow')return'bomb';
+  if(id==='poison'||id==='toxic_bolt')return'poison';
+  if(id==='lightning')return'lightning';
+  if(id==='sniper')return'sniper';
+  if(id==='banner')return'banner';
+  if(id==='arrow'||id==='venom_arrow')return'arrow';
+  return'other';
+}
 function applyDot(en,def,tm){
-  if(def.burn){en.dotT=Math.max(en.dotT,def.burn.dur*(1+.05*(tm-1)));
-    en.dotDps=Math.max(en.dotDps,def.burn.dps*Math.pow(1.45,tm-1));en.dotKind='burn';}
-  if(def.poison){en.dotT=Math.max(en.dotT,def.poison.dur*(1+.05*(tm-1)));
-    en.dotDps=Math.max(en.dotDps,def.poison.dps*Math.pow(1.45,tm-1));en.dotKind='poison';}
+  const u=S.upgrades;
+  if(def.burn){en.dotT=Math.max(en.dotT,def.burn.dur*(1+.05*(tm-1))*u.crowd);
+    en.dotDps=Math.max(en.dotDps,def.burn.dps*Math.pow(1.45,tm-1)*u.dot);en.dotKind='burn';}
+  if(def.poison){en.dotT=Math.max(en.dotT,def.poison.dur*(1+.05*(tm-1))*u.crowd);
+    en.dotDps=Math.max(en.dotDps,def.poison.dps*Math.pow(1.45,tm-1)*u.dot);en.dotKind='poison';}
 }
 function applyImpact(sh,ix,iy){
   const d=sh.def,st=sh.st,tm=sh.tier;
   const splashR=d.splash?d.splash*(1+.06*(tm-1)):0;
-  const slowDur=d.slow?d.slow.dur*(1+.08*(tm-1)):0;
+  const slowDur=d.slow?d.slow.dur*(1+.08*(tm-1))*S.upgrades.crowd:0;
   const hitOne=en=>{
     dealDamage(en,st.dmg);en.hitT=.12;
     applyDot(en,d,tm);
     if(d.slow){en.slowT=Math.max(en.slowT,slowDur);en.slowMult=Math.min(en.slowMult,d.slow.mult);}
-    if(d.freeze){en.freeze=Math.max(en.freeze,d.freeze);spark(en.x,en.y,'#a5d8ff',6);}
+    if(d.freeze){en.freeze=Math.max(en.freeze,d.freeze*S.upgrades.crowd);spark(en.x,en.y,'#a5d8ff',6);}
   };
   if(splashR>0){
     for(const en of S.enemies)
@@ -661,7 +766,7 @@ function applyImpact(sh,ix,iy){
   }
 }
 function killEnemy(en){
-  S.coins+=en.bounty;
+  S.coins+=Math.round(en.bounty*S.upgrades.coin*S.upgrades.kill);
   addText(en.x,en.y,`+${en.bounty}`,'#ffd166',.9,13);
   goreBurst(en);
   if(en.def.boss){S.shake=10;sfx(70,.5,'sawtooth',.25);}
@@ -1092,14 +1197,28 @@ function drawTower(t,ghost){
     ctx.setLineDash([]);
     ctx.fillStyle='rgba(255,179,0,.045)';ctx.fill();
   }
-  // two-tier stone base
+  // two-tier base — material evolves with tier
+  const TIER_PAL=[null,
+    ['#5b6377','#6d7690','#8fa8d8'],  // T1 rough stone
+    ['#4e5a70','#61708c','#a8c4e8'],  // T2 reinforced steel
+    ['#5d5340','#776a50','#ffd166'],  // T3 gold-trimmed bronze
+    ['#3d4a63','#54678c','#80deea'],  // T4 crystal-inlaid
+    ['#332440','#4a3560','#e040fb']]; // T5 obsidian runes
+  const pal=TIER_PAL[tier]||TIER_PAL[1];
   const bw=(18+tier*1.3)*Z,bh=(9+tier*.6)*Z;
   const h1=9*Z,h2=(6+tier*.9)*Z;
-  drawBox(sx,sy,bw,bh,h1,'#5b6377');
-  drawBox(sx,sy-h1,bw*.74,bh*.74,h2,'#6d7690');
+  // ground rune ring (T3+)
+  if(tier>=3){
+    ctx.strokeStyle=hexToRgba(pal[2],.14+.05*tier);
+    ctx.lineWidth=2*Z;ctx.setLineDash([4*Z,4*Z]);
+    ctx.beginPath();ctx.ellipse(sx,sy+3*Z,bw*1.35,bh*1.35,0,0,TAU);ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  drawBox(sx,sy,bw,bh,h1,pal[0]);
+  drawBox(sx,sy-h1,bw*.74,bh*.74,h2,pal[1]);
   // glowing trim on upper tier
   const ty=sy-h1-h2;
-  ctx.strokeStyle=hexToRgba(def.color,.4+tier*.1);
+  ctx.strokeStyle=hexToRgba(pal[2],.45+tier*.09);
   ctx.lineWidth=(1.5+tier*.3)*Z;
   diamondPath(sx,ty,bw*.74,bh*.74);ctx.stroke();
   // tier gem at tier>=3
@@ -1117,7 +1236,7 @@ function drawTower(t,ghost){
     ctx.translate(px,py);ctx.rotate(t.ang||0);ctx.translate(-rc*3*k,0);
   }else ctx.translate(px,py);
   const id=t.type;
-  if(id==='arrow'){
+  if(id==='arrow'||id==='venom_arrow'){
     ctx.fillStyle='#7c5b3a';rr(-6*k,-1.8*k,16*k,3.6*k,1.5*k);ctx.fill();
     ctx.strokeStyle='#d7b98c';ctx.lineWidth=2.2*k;
     ctx.beginPath();ctx.arc(8*k,0,7.5*k,-2,2);ctx.stroke();
@@ -1128,7 +1247,7 @@ function drawTower(t,ghost){
     ctx.fillStyle='#e8f5e9';
     ctx.beginPath();ctx.moveTo(15*k,0);ctx.lineTo(10*k,-2.4*k);ctx.lineTo(10*k,2.4*k);ctx.closePath();ctx.fill();
     if(t.flash>0&&!ghost)muzzleFlash(k,14*k);
-  }else if(id==='flame'||id==='flame_arrow'||id==='firelock'||id==='venom_nova'||id==='steam'){
+  }else if(id==='flame'||id==='flame_arrow'||id==='firelock'||id==='venom_nova'||id==='steam'||id==='eclipse_rifle'){
     const fc=id==='venom_nova'?'#8bc34a':id==='steam'?'#cfd8dc':'#ff7043';
     ctx.fillStyle='#455a64';
     ctx.beginPath();ctx.moveTo(-4*k,-3*k);ctx.lineTo(8*k,-4.5*k);ctx.lineTo(8*k,4.5*k);ctx.lineTo(-4*k,3*k);ctx.closePath();ctx.fill();
@@ -1139,7 +1258,7 @@ function drawTower(t,ghost){
     ctx.fillStyle=g;ctx.beginPath();ctx.arc(12*k,0,10*k*fl,0,TAU);ctx.fill();
     ctx.fillStyle=id==='venom_nova'?'#aed581':'#ffe0b2';
     ctx.beginPath();ctx.ellipse(10.5*k,0,4*k*fl,2.6*k*fl,0,0,TAU);ctx.fill();
-  }else if(id==='ice'||id==='frost_arrow'||id==='ice_bomb'||id==='storm_spire'||id==='glacier_rifle'){
+  }else if(id==='ice'||id==='frost_arrow'||id==='ice_bomb'||id==='storm_spire'||id==='glacier_rifle'||id==='winners_edge'){
     const g=ctx.createRadialGradient(0,-4*k,1,0,-4*k,15*k);
     g.addColorStop(0,hexToRgba(def.color,.5));g.addColorStop(1,'transparent');
     ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,-4*k,15*k,0,TAU);ctx.fill();
@@ -1237,10 +1356,95 @@ function drawTower(t,ghost){
     ctx.font=`${13*k}px serif`;ctx.textAlign='center';ctx.textBaseline='middle';
     ctx.fillText(def.emo,0,-4*k);
   }
-  // tier>=5 orbiting sparks
-  if(tier>=5&&!ghost){
+  // ── per-tier evolution ornaments ──
+  const fam=famOf(id);
+  if(fam==='arrow'){
+    if(tier>=2){ctx.strokeStyle='#b0885a';ctx.lineWidth=1.5*k;
+      ctx.beginPath();ctx.arc(-5*k,0,3.2*k,-1.3,1.3);ctx.stroke();}
+    if(tier>=3){ctx.strokeStyle='#c9a86d';ctx.lineWidth=1.8*k;
+      ctx.beginPath();ctx.arc(3*k,0,9.5*k,-1.7,1.7);ctx.stroke();}
+    if(tier>=4){ctx.fillStyle='rgba(128,222,234,.95)';
+      ctx.beginPath();ctx.moveTo(16*k,0);ctx.lineTo(10.5*k,-2.2*k);ctx.lineTo(10.5*k,2.2*k);ctx.closePath();ctx.fill();}
+  }else if(fam==='flame'){
+    if(tier>=2){ctx.fillStyle='#607d8b';ctx.fillRect(1*k,-5.2*k,2.6*k,10.4*k);}
+    if(tier>=3){for(let i=0;i<3;i++){ctx.fillStyle=`rgba(255,${140+i*40},60,.85)`;
+      ctx.beginPath();ctx.arc(6.5*k,(i-1)*3.6*k,1.3*k,0,TAU);ctx.fill();}}
+    if(tier>=4){ctx.fillStyle='#455a64';
+      ctx.beginPath();ctx.moveTo(-4*k,4.5*k);ctx.lineTo(4*k,6*k);ctx.lineTo(4*k,8*k);ctx.lineTo(-4*k,6.5*k);ctx.closePath();ctx.fill();}
+    if(tier>=5){ctx.fillStyle='rgba(140,210,255,.95)';
+      ctx.beginPath();ctx.arc(11*k,0,2.3*k,0,TAU);ctx.fill();}
+  }else if(fam==='ice'){
+    if(tier>=2){ctx.fillStyle='#b3e5fc';
+      for(const s of [-1,1]){ctx.beginPath();ctx.moveTo(s*9*k,-9*k);ctx.lineTo(s*10.5*k,-5.5*k);ctx.lineTo(s*9*k,-2*k);ctx.lineTo(s*7.5*k,-5.5*k);ctx.closePath();ctx.fill();}}
+    if(tier>=3){ctx.strokeStyle='rgba(179,229,252,.8)';ctx.lineWidth=1.2*k;
+      for(let i=0;i<3;i++){const a=-2.4+i*.9;
+        ctx.beginPath();ctx.moveTo(Math.cos(a)*10*k,-4*k+Math.sin(a)*5*k);ctx.lineTo(Math.cos(a)*13*k,-4*k+Math.sin(a)*6.5*k);ctx.stroke();}}
+    if(tier>=4){ctx.strokeStyle='rgba(129,199,132,.5)';ctx.lineWidth=1.6*k;
+      ctx.beginPath();ctx.arc(0,-8*k,11*k,-2.6,-.5);ctx.stroke();
+      ctx.strokeStyle='rgba(240,140,255,.4)';
+      ctx.beginPath();ctx.arc(0,-9*k,13*k,-2.4,-.7);ctx.stroke();}
+    if(tier>=5){ctx.fillStyle='rgba(225,245,254,.95)';
+      for(let i=0;i<4;i++){const a=S.time*1.6+i*TAU/4;
+        const ox2=Math.cos(a)*12*k,oy2=-5*k+Math.sin(a)*5*k;
+        ctx.beginPath();ctx.moveTo(ox2,oy2-2.4*k);ctx.lineTo(ox2+1.4*k,oy2);ctx.lineTo(ox2,oy2+2.4*k);ctx.lineTo(ox2-1.4*k,oy2);ctx.closePath();ctx.fill();}}
+  }else if(fam==='bomb'){
+    if(tier>=2){ctx.fillStyle='#263238';rr(-4*k,-6.8*k,12*k,3*k,1.5*k);ctx.fill();}
+    if(tier>=3){ctx.fillStyle='#455a64';
+      for(let i=0;i<3;i++){ctx.beginPath();ctx.arc(-7*k+i*2.6*k,-6*k,1.5*k,0,TAU);ctx.fill();}
+      ctx.fillStyle='#ff7043';ctx.beginPath();ctx.arc(-7*k,-6*k,.7*k,0,TAU);ctx.fill();}
+    if(tier>=4){ctx.strokeStyle='rgba(128,222,234,.8)';ctx.lineWidth=1.2*k;
+      ctx.beginPath();ctx.arc(2*k,0,4.6*k,0,TAU);ctx.stroke();}
+    if(tier>=5){ctx.fillStyle='#12081f';
+      ctx.beginPath();ctx.arc(12*k,-7.5*k,3*k,0,TAU);ctx.fill();
+      ctx.strokeStyle='rgba(224,64,251,.9)';ctx.lineWidth=1.3*k;
+      ctx.beginPath();ctx.ellipse(12*k,-7.5*k,4.6*k,1.6*k,-.4,0,TAU);ctx.stroke();}
+  }else if(fam==='poison'){
+    if(tier>=2){ctx.strokeStyle='#9ccc65';ctx.lineWidth=1.4*k;
+      ctx.beginPath();ctx.arc(0,0,8.2*k,0,TAU);ctx.stroke();}
+    if(tier>=3){ctx.strokeStyle='#4e342e';ctx.lineWidth=2*k;
+      ctx.beginPath();ctx.ellipse(0,5.5*k,7.5*k,2.4*k,0,0,TAU);ctx.stroke();}
+    if(tier>=4){ctx.fillStyle='#78909c';
+      ctx.fillRect(-8.5*k,-4*k,2*k,8*k);ctx.fillRect(6.5*k,-4*k,2*k,8*k);}
+    if(tier>=5){ctx.fillStyle='#f5f0e6';
+      ctx.beginPath();ctx.arc(0,-1*k,2.6*k,0,TAU);ctx.fill();
+      ctx.fillStyle='#1a1026';
+      ctx.beginPath();ctx.arc(-1*k,-1.4*k,.7*k,0,TAU);ctx.arc(1*k,-1.4*k,.7*k,0,TAU);ctx.fill();}
+  }else if(fam==='lightning'){
+    if(tier>=2){ctx.strokeStyle='#90a4ae';ctx.lineWidth=2*k;
+      ctx.beginPath();ctx.moveTo(0,-13*k);ctx.lineTo(0,-17*k);ctx.stroke();}
+    if(tier>=3){ctx.strokeStyle='#78909c';ctx.lineWidth=1.6*k;
+      ctx.beginPath();ctx.moveTo(-7*k,4*k);ctx.lineTo(-7*k,-8*k);ctx.stroke();
+      ctx.beginPath();ctx.ellipse(-7*k,-8*k,2.2*k,1*k,0,0,TAU);ctx.stroke();}
+    if(tier>=4){ctx.strokeStyle='#b0bec5';ctx.lineWidth=1.3*k;
+      ctx.beginPath();ctx.ellipse(0,-6*k,7*k,2.6*k,0,0,TAU);ctx.stroke();
+      ctx.beginPath();ctx.ellipse(0,-9.5*k,5.6*k,2.1*k,0,0,TAU);ctx.stroke();}
+    if(tier>=5){ctx.fillStyle='rgba(255,241,118,.95)';
+      for(let i=0;i<4;i++){const a=S.time*4+i*TAU/4;
+        ctx.beginPath();ctx.arc(Math.cos(a)*8*k,-13*k+Math.sin(a)*4*k,1.4*k,0,TAU);ctx.fill();}}
+  }else if(fam==='sniper'){
+    if(tier>=2){ctx.strokeStyle='#455a64';ctx.lineWidth=1.4*k;
+      ctx.beginPath();ctx.moveTo(10*k,1.5*k);ctx.lineTo(7*k,7*k);ctx.moveTo(10*k,1.5*k);ctx.lineTo(13*k,7*k);ctx.stroke();}
+    if(tier>=3){ctx.fillStyle='#263238';
+      ctx.beginPath();ctx.arc(2*k,-4.6*k,3.4*k,0,TAU);ctx.fill();
+      ctx.strokeStyle='#90a4ae';ctx.lineWidth=Z;ctx.stroke();}
+    if(tier>=4){ctx.strokeStyle='rgba(128,222,234,.85)';ctx.lineWidth=1.1*k;
+      ctx.beginPath();ctx.moveTo(-6*k,-2.4*k);ctx.lineTo(15*k,-2.4*k);ctx.moveTo(-6*k,2.4*k);ctx.lineTo(15*k,2.4*k);ctx.stroke();}
+    if(tier>=5){ctx.fillStyle='rgba(178,235,242,.95)';
+      ctx.beginPath();ctx.moveTo(19*k,-3*k);ctx.lineTo(21.5*k,0);ctx.lineTo(19*k,3*k);ctx.lineTo(17.5*k,0);ctx.closePath();ctx.fill();}
+  }else if(fam==='banner'){
+    if(tier>=2){ctx.fillStyle='#ffb300';ctx.fillRect(0,-17*k,14*k,1.2*k);}
+    if(tier>=3){ctx.strokeStyle='#ffd166';ctx.lineWidth=1.2*k;
+      ctx.beginPath();ctx.moveTo(0,-17.5*k);ctx.lineTo(0,-19.5*k);ctx.stroke();}
+    if(tier>=4){ctx.fillStyle='#cfd8dc';
+      ctx.beginPath();ctx.moveTo(-1*k,-16*k);ctx.lineTo(-6*k,-19*k);ctx.lineTo(-1*k,-13.5*k);ctx.closePath();
+      ctx.moveTo(1*k,-16*k);ctx.lineTo(6*k,-19*k);ctx.lineTo(1*k,-13.5*k);ctx.closePath();ctx.fill();}
+    if(tier>=5){ctx.strokeStyle=`rgba(255,209,102,${.6+.3*Math.sin(S.time*4)})`;ctx.lineWidth=1.8*k;
+      ctx.beginPath();ctx.arc(0,-20*k,5*k,Math.PI*.15,Math.PI*.85,true);ctx.stroke();}
+  }
+  // tier>=4 orbiting sparks
+  if(tier>=4&&!ghost){
     ctx.fillStyle=hexToRgba(def.color,.9);
-    for(let i=0;i<2;i++){
+    for(let i=0;i<tier-3;i++){
       const a=S.time*3+i*Math.PI;
       ctx.beginPath();ctx.arc(Math.cos(a)*15*k,-6*k+Math.sin(a)*6*k,1.6*k,0,TAU);ctx.fill();
     }
@@ -1885,13 +2089,14 @@ cv.addEventListener('click',e=>{
     if(isPath(tx,ty)){toast('Cannot build on the enemy path','bad');return;}
     if(t){toast('Tile occupied','bad');return;}
     const def=ALLDEF[S.placing];
-    if(S.coins<def.cost){toast('Not enough coins','bad');return;}
-    S.coins-=def.cost;
+    const price=buildCost(S.placing);
+    if(S.coins<price){toast('Not enough coins','bad');return;}
+    S.coins-=price;
     addTower(tx,ty,S.placing);
     spark(tx+.5,ty+.5,def.color,10);
     sfx(520,.1,'triangle',.15);
     save();syncUI();
-    if(S.coins<def.cost){S.placing=null;syncShop();}
+    if(S.coins<price){S.placing=null;syncShop();}
     return;
   }
   S.selected=t||null;
@@ -1907,9 +2112,10 @@ function tryMerge(a,b){
   const res=resolveMerge(a.type,b.type);
   if(!res){toast('Identical towers refuse to merge','bad');S.merging=null;syncUI();return;}
   const cd=res.def;
-  if(S.coins<cd.cost){toast(`Merge costs ${cd.cost} 🪙 — not enough coins`,'bad');return;}
+  const mcost=mergeCost(cd);
+  if(S.coins<mcost){toast(`Merge costs ${mcost} 🪙 — not enough coins`,'bad');return;}
   const resTier=Math.max(a.tier,b.tier);
-  const invested=a.invested+b.invested+cd.cost;
+  const invested=a.invested+b.invested+mcost;
   showOverlay(`
     <h1>${MERGE_KIND[res.kind]}</h1>
     <p style="font-size:20px;margin:12px 0">
@@ -1922,11 +2128,11 @@ function tryMerge(a,b){
     <p><b>Tier ${resTier}</b> — ${cd.desc}</p>
     ${cd.dmg>0?`<p>Damage <b>${(cd.dmg*Math.pow(1.5,resTier-1)).toFixed(0)}</b> · Rate <b>${(cd.rate*(1+.09*(resTier-1))).toFixed(2)}/s</b> · Range <b>${(cd.range*(1+.07*(resTier-1))).toFixed(1)}</b></p>`:''}
     <p style="font-size:13px">${effList(cd)}</p>
-    <div class="big">−${cd.cost} 🪙</div>
+    <div class="big">−${mcost} 🪙</div>
     <button class="obtn gold" id="mYes">✨ Merge</button>
     <button class="obtn" id="mNo">Cancel</button>`);
   $('#mYes').onclick=()=>{
-    S.coins-=cd.cost;
+    S.coins-=mcost;
     ALLDEF[cd.id]=cd; // register synthetic defs so they persist & can merge again
     S.towers=S.towers.filter(t=>t!==a&&t!==b);
     addTower(b.x,b.y,cd.id,resTier,invested);
@@ -1955,13 +2161,15 @@ function buildShop(){
     const d=TOWERS[k];
     const sub=d.aura?`Aura +${Math.round(d.aura.buff*100)}% dmg`
       :d.beam?'Piercing beam'
+      :d.spray?(d.poison?'Close gas spray':'Close fire spray')
+      :d.zap?'Instant arcs'
       :d.chain?'Chain lightning'
       :d.poison?'Poison damage'
       :`${Math.round(d.dmg*d.rate)} dps`;
     const c=document.createElement('div');
     c.className='card';c.dataset.type=k;c.style.setProperty('--tc',d.color);
     c.innerHTML=`<div class="emo">${d.emo}</div>
-      <div><div class="nm">${d.name}</div><div class="sub">${sub}</div><div class="cst">🪙 ${d.cost}</div></div>
+      <div><div class="nm">${d.name}</div><div class="sub">${sub}</div><div class="cst">🪙 ${buildCost(k)}</div></div>
       <div class="key">${i}</div>`;
     c.title=d.desc;
     c.onclick=()=>pickPlacing(k);
@@ -1977,9 +2185,11 @@ function pickPlacing(k){
 }
 function syncShop(){
   document.querySelectorAll('.card').forEach(c=>{
-    const d=TOWERS[c.dataset.type];
+    const price=buildCost(c.dataset.type);
     c.classList.toggle('active',S.placing===c.dataset.type);
-    c.classList.toggle('poor',S.coins<d.cost);
+    c.classList.toggle('poor',S.coins<price);
+    const cst=c.querySelector('.cst');
+    if(cst)cst.textContent='🪙 '+price;
   });
 }
 function syncUI(){
@@ -1989,6 +2199,9 @@ function syncUI(){
   $('#coinsVal').textContent=S.coins;
   const ts=$('#themeStat');
   if(ts&&S.theme){ts.textContent=`${S.theme.emo} ${S.theme.name}`;ts.title=S.theme.desc;}
+  const us=$('#upStat');
+  if(us){us.textContent=`⭐ ${S.upList.length}`;
+    us.title=S.upList.length?S.upList.join(' · '):'No upgrades yet — pick one at the start of each level!';}
   const wb=$('#waveBtn');
   if(S.phase==='build'){
     wb.style.display='block';
@@ -2055,7 +2268,7 @@ $('#waveBtn').onclick=tryStartWave;
 function tryStartWave(){
   if(S.phase!=='build')return;
   if(S.wave>0&&S.buildT>0){
-    const bonus=Math.round(S.buildT)*3;
+    const bonus=Math.round(Math.round(S.buildT)*3*S.upgrades.coin);
     S.coins+=bonus;
     if(bonus>0)toast(`Early send bonus +${bonus} 🪙`);
   }
@@ -2074,9 +2287,10 @@ function showHelp(){
     <p style="text-align:left">
     <b>Goal:</b> defend your isle. Enemies follow the glowing path — build towers on any grass tile to stop them. Clear all waves to advance to the next, tougher level.<br><br>
     <b>🗺️ Every level is a different isle</b> — new path layout, new portal &amp; gate, new scenery — plus a rotating <b>difficulty theme</b> (💨 Frenzied · 🛡️ Armored · 💚 Regenerating · 🐜 Swarm · 👹 Brutes) that keeps escalating every 5 levels.<br><br>
-    <b>🗼 8 tower types:</b> Arrow, Flame, Ice, Bomb, <b>Poison</b> (venom DoT), <b>Tesla</b> (chain lightning), <b>Sniper</b> (extreme range) and the <b>War Banner</b> (buffs nearby towers +25% damage).<br><br>
+    <b>🗼 8 tower types:</b> Arrow, <b>Flame Thrower</b> (close-combat fire spray), Ice, Bomb, <b>Poison</b> (close-range gas cloud), <b>Tesla</b> (instant chain arcs), <b>Sniper</b> (hitscan rifle) and the <b>War Banner</b> (buffs nearby towers +25% damage). Elemental <i>arrows</i> only exist after merging with an Arrow tower!<br><br>
+    <b>⬆️ Level draft:</b> every time a new level starts, pick 1 of <b>3 major upgrades</b> — permanent, stacking, and saved with your run. Check the ⭐ chip for your current loadout.<br><br>
     <b>🪙 Coins:</b> earned from kills, wave clears, and <b>most importantly from failed levels</b> — the longer you hold out, the more you earn to rebuild stronger.<br><br>
-    <b>⬆️ Upgrades:</b> click a tower to upgrade it — <b>5 tiers</b> of increasing power.<br><br>
+    <b>⬆️ Upgrades:</b> click a tower to upgrade it — <b>5 tiers</b>, each with a completely different look: new base materials, ornaments, rune rings and orbiting sparks as it grows.<br><br>
     <b>🧬 Merging:</b> combine two different towers — select one → "Merge with…" → click a partner. <b>Base fusions</b> make hybrids, <b>hybrids can merge again</b> into 🌟 Super Merges, any odd pair fuses into a 🌀 Chimera that stacks every effect, and a 🚩 War Banner ascends any tower. The 🧬 button lists every recipe.<br><br>
     <b>Controls:</b> click to select/place · right-click or <b>Esc</b> cancels · <b>Space</b> sends the next wave early (bonus coins!) · keys <b>1–8</b> pick towers.</p>
     <button class="obtn gold" id="okBtn">Let's defend!</button>`);
@@ -2131,7 +2345,7 @@ function sfx(f,dur=.08,type='sine',vol=.15){
 function save(){
   try{
     localStorage.setItem('bastionIsles',JSON.stringify({
-      coins:S.coins,level:S.level,
+      coins:S.coins,level:S.level,upgrades:S.upgrades,upList:S.upList,
       towers:S.towers.map(t=>({x:t.x,y:t.y,type:t.type,tier:t.tier,invested:t.invested,def:t.def})),
     }));
   }catch(e){}
@@ -2141,6 +2355,8 @@ function load(){
     const d=JSON.parse(localStorage.getItem('bastionIsles'));
     if(!d)return false;
     S.coins=d.coins;S.level=d.level;S.waves=4+S.level;
+    if(d.upgrades)Object.assign(S.upgrades,d.upgrades);
+    if(Array.isArray(d.upList))S.upList=d.upList;
     for(const t of d.towers){
       if(t.def&&!ALLDEF[t.type])ALLDEF[t.type]=t.def; // restore synthetic chimera/ascension defs
       if(ALLDEF[t.type])addTower(t.x,t.y,t.type,t.tier||1,t.invested);
